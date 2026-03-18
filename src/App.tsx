@@ -1,4 +1,4 @@
-import React, { useState, useEffect, ComponentType } from "react";
+import React, { useState, useEffect, useRef, useCallback, ComponentType } from "react";
 
 // Auto-discover all prototype files (lazy-loaded)
 const modules = import.meta.glob<{ default: ComponentType }>(
@@ -48,6 +48,18 @@ class ErrorBoundary extends React.Component<
   }
 }
 
+async function uploadFile(file: File): Promise<string> {
+  const content = await file.text();
+  const res = await fetch("/api/upload-prototype", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, content }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Upload failed");
+  return data.file;
+}
+
 export default function App() {
   const filePaths = Object.keys(modules);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -56,6 +68,28 @@ export default function App() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleUpload = useCallback(async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    if (!/\.(jsx|tsx)$/.test(file.name)) {
+      setError("Only .jsx and .tsx files are supported.");
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      await uploadFile(file);
+      // Reload so Vite re-evaluates the glob
+      window.location.reload();
+    } catch (e: any) {
+      setError(e.message);
+      setUploading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!selectedPath) {
@@ -179,15 +213,44 @@ export default function App() {
       <main style={{ flex: 1, overflow: "auto", background: "#ffffff" }}>
         {!selectedPath && (
           <div
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => { e.preventDefault(); setDragOver(false); handleUpload(e.dataTransfer.files); }}
+            onClick={() => fileInputRef.current?.click()}
             style={{
-              color: "#9ca3af",
-              textAlign: "center",
-              marginTop: "20vh",
-              fontSize: 15,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              height: "100%",
+              cursor: "pointer",
+              background: dragOver ? "#f0f0ff" : "transparent",
+              border: dragOver ? "2px dashed #6366f1" : "2px dashed transparent",
+              transition: "all 0.15s ease",
+              margin: 24,
+              borderRadius: 12,
             }}
           >
-            <div style={{ fontSize: 40, marginBottom: 12 }}>&#9698;</div>
-            Select a prototype from the sidebar
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".jsx,.tsx"
+              style={{ display: "none" }}
+              onChange={(e) => handleUpload(e.target.files)}
+            />
+            {uploading ? (
+              <div style={{ color: "#6366f1", fontSize: 15 }}>Uploading...</div>
+            ) : (
+              <>
+                <div style={{ fontSize: 40, marginBottom: 12, color: "#d1d5db" }}>&#8682;</div>
+                <div style={{ color: "#6b7280", fontSize: 14, fontWeight: 500 }}>
+                  Drop a <code>.jsx</code> or <code>.tsx</code> file here
+                </div>
+                <div style={{ color: "#9ca3af", fontSize: 12, marginTop: 4 }}>
+                  or click to browse
+                </div>
+              </>
+            )}
           </div>
         )}
         {loading && (
